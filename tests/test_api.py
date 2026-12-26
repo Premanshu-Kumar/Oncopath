@@ -24,6 +24,15 @@ def sample_upload_image(tmp_path):
     return str(path)
 
 
+@pytest.fixture
+def trained_model():
+    """Skip when the Git LFS weights are not downloaded, as in CI."""
+    from app.main import get_model
+
+    if get_model(config.DEFAULT_MODEL) is None:
+        pytest.skip("Model weights not available")
+
+
 class TestAppConfig:
     """Tests for app configuration."""
 
@@ -120,7 +129,7 @@ class TestFastAPIEndpoints:
 
 
 
-    def test_api_report_download(self, client, sample_upload_image):
+    def test_api_report_download(self, client, sample_upload_image, trained_model):
         """A report is produced only for a prediction the server made."""
         with open(sample_upload_image, "rb") as f:
             prediction = client.post(
@@ -137,7 +146,7 @@ class TestFastAPIEndpoints:
         res = client.get("/api/report/download?prediction_id=made-up&class_name=Cancerous&probability=0.99")
         assert res.status_code == 404
 
-    def test_api_predict_returns_heatmap(self, client, sample_upload_image):
+    def test_api_predict_returns_heatmap(self, client, sample_upload_image, trained_model):
         """Grad-CAM++ must work and boxes must fit inside the uploaded image."""
         with open(sample_upload_image, "rb") as f:
             data = client.post("/api/predict", files={"file": ("test.png", f, "image/png")}).json()
@@ -145,7 +154,7 @@ class TestFastAPIEndpoints:
         for box in data["bounding_boxes"]:
             assert box["x"] + box["width"] <= 224 and box["y"] + box["height"] <= 224
 
-    def test_api_predict_endpoint(self, client, sample_upload_image):
+    def test_api_predict_endpoint(self, client, sample_upload_image, trained_model):
         """Verify async prediction endpoint executes successfully."""
         with open(sample_upload_image, "rb") as f:
             res = client.post(
