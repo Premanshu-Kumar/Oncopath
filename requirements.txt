@@ -40,3 +40,6 @@ reportlab>=3.6.0
 # Testing
 pytest>=7.3.0
 httpx>=0.24.0
+
+# Medical volume loading (scripts/prepare_msd.py)
+nibabel>=5.0.0

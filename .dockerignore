@@ -62,3 +62,5 @@ results/*.json
 **/node_modules
 **/.next
 pancreatic-frontend/out
+
+data/msd/
