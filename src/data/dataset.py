@@ -361,6 +361,7 @@ def create_tf_data_pipeline(
                 image_size=target_size,
                 batch_size=batch_size,
                 label_mode="binary",
+                class_names=config.CLASS_NAMES,
                 shuffle=(split == "train"),
             )
             ds = ds.prefetch(buffer_size=tf.data.AUTOTUNE)

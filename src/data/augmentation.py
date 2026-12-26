@@ -221,6 +221,8 @@ def create_augmented_generator(
         target_size=target_size,
         batch_size=batch_size,
         class_mode=class_mode,
+        # Without this Keras sorts folders by name, giving Cancerous=0, Normal=1
+        classes=config.CLASS_NAMES,
         shuffle=shuffle,
         seed=seed,
     )
