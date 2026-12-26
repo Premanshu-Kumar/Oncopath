@@ -1,17 +1,6 @@
 # 🩺 Medical CT Data Pipeline & Quality Control Architecture
 
-> **Week 2 Milestone (Days 8–14)**: Medical Preprocessing, Patient-Level Splitting & High-Throughput `tf.data` Pipeline
-
----
-
-## 📌 Executive Architecture Overview
-
-In abdominal computed tomography (CT) for pancreatic cancer detection, raw image ingestion without rigorous radiologic preprocessing leads to severe failure modes:
-1. **HU Dynamic Range Collapse**: CT images span -1024 HU (air) to +3000 HU (dense bone), washing out pancreatic parenchymal details when converted naively to 8-bit RGB.
-2. **Slice Leakage Artifacts**: Multi-slice CT scans of the same patient split across train and test partitions allow deep models to memorize patient anatomy rather than tumor morphology.
-3. **Disk I/O Bottlenecks**: Synchronous disk reading stalls modern GPUs, dropping accelerator utilization below 35%.
-
-Our Week 2 pipeline implements an end-to-end medical preprocessing architecture addressing each clinical and engineering constraint.
+> **Status:** these utilities exist in the code, but the current model was not trained with them. The committed images are not labelled pancreas scans, and 70 are identical between the validation and test sets. The CSVs in `data/splits` list placeholder files that do not exist.
 
 ---
 
@@ -21,36 +10,23 @@ Our Week 2 pipeline implements an end-to-end medical preprocessing architecture 
 - **Window Center (Level)**: $+45\text{ HU}$ (soft-tissue pancreatic attenuation)
 - **Window Width**: $350\text{ HU}$
 - **Attenuation Dynamic Range**: $[-130\text{ HU}, +220\text{ HU}]$
+- **Input requirement**: windowing needs raw HU values; it is not meaningful on 8-bit PNG or JPEG images.
 - **Normalization**: Linear rescale into $[0.0, 1.0]$ after HU clamping.
 - **CLAHE Enhancement**: Contrast-Limited Adaptive Histogram Equalization with clip limit $2.0$ and $(8, 8)$ tile grid applied to highlight hypodense adenocarcinoma margins.
 
 ### 2. Patient-Level Group Stratification (`src/data/split_data.py`)
-- Grouped by `patient_id` regex pattern to guarantee **zero cross-split slice leakage**.
+- Grouped by `patient_id` regex pattern to keep matching patients in one split (this depends on filenames that carry real patient IDs).
 - Stratification maintains balanced ratios between **Normal** and **Pancreatic Adenocarcinoma** across all three sets ($70\%$ train, $15\%$ val, $15\%$ test).
 - Automated generation of reproducible CSV manifests: `train_manifest.csv`, `val_manifest.csv`, `test_manifest.csv`.
 
-### 3. Medical-Safe Albumentations Pipeline (`src/data/augmentation.py`)
-- **Discrete 90° Rotations**: Safe anatomical transforms preserving orientation.
-- **Horizontal Flipping**: Preserves spatial organ symmetry.
-- **Excluded Transforms**: Unrealistic vertical flipping (which reverses cranio-caudal axes) and heavy color jitter (CT is fundamentally radiodensity, not color).
+### 3. Augmentation (`src/data/augmentation.py`)
+- Keras `ImageDataGenerator` with limited rotation and zoom, shifts, shear, brightness changes and horizontal flips.
+- Vertical flips are off by default.
 
 ### 4. High-Throughput `tf.data` Parallel Pipeline (`src/data/dataset.py`)
 - Asynchronous file ingestion via `tf.io.read_file` and non-blocking decoding.
 - Parallel processing mapped using `num_parallel_calls=tf.data.AUTOTUNE`.
 - GPU memory feeding with `prefetch(buffer_size=tf.data.AUTOTUNE)`.
-
----
-
-## 📊 Throughput Benchmarks
-
-Tested on 640 CT slices with batch size 32:
-
-| Metric | Legacy `ImageDataGenerator` | Optimized `tf.data` Pipeline | Improvement |
-| :--- | :--- | :--- | :--- |
-| **Throughput (images/sec)** | $93.8\text{ img/s}$ | **$299.1\text{ img/s}$** | **$+219\%$ ($3.19\times$)** |
-| **Average Batch Latency** | $341.0\text{ ms}$ | **$107.0\text{ ms}$** | **$-68.6\%$ Latency** |
-| **GPU Starvation Rate** | High ($>40\%$ I/O wait) | Negligible ($<3\%$) | **I/O Bottleneck Eliminated** |
-| **Memory Footprint** | Static process RAM | Dynamic ring buffer | **Optimized cache** |
 
 ---
 

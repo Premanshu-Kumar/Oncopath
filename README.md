@@ -6,95 +6,66 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=flat&logo=fastapi)](https://fastapi.tiangolo.com/)
 [![TensorFlow](https://img.shields.io/badge/TensorFlow-2.12+-FF6F00?style=flat&logo=tensorflow&logoColor=white)](https://tensorflow.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Hugging Face Spaces](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Spaces-yellow)](https://huggingface.co/spaces)
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy)
 
-> **An enterprise-grade, peer-review quality Clinical Decision Support System (CDSS) for automated Pancreatic Adenocarcinoma detection and localized explainability on abdominal CT scans.**
+> **An educational project that applies transfer learning and Grad-CAM to image classification, with a FastAPI backend and a Next.js frontend.**
 
 ---
 
-⚠️ **Medical Disclaimer**: *This software is an educational and research artifact engineered for medical imaging experimentation and clinical decision-support evaluation. It is NOT FDA-approved and must NOT be utilized as a solitary diagnostic instrument for medical triage or treatment planning.*
+> ⚠️ **This model cannot detect pancreatic cancer.** It was not trained on labelled pancreas scans, and the web app's predictions are meaningless. It is not a medical device and must not be used for diagnosis, triage or treatment.
 
 ---
 
-## 📌 Executive Summary
+## 📌 Current Status
 
-Pancreatic ductal adenocarcinoma (PDAC) has one of the highest mortality rates among solid tumors, primarily due to delayed presentation and subtle, iso-attenuating tissue characteristics on abdominal computed tomography (CT). 
+The application pipeline runs end to end. The model and dataset do not work for the stated medical task:
 
-This project provides an **end-to-end, clinically calibrated deep learning diagnostic pipeline** that overcomes common medical AI pitfalls:
-1. **Zero Data Leakage**: Patient-level group stratification ensures multi-slice scans from the same subject never cross into train and test partitions.
-2. **Radiology-Specific Preprocessing**: Hounsfield Unit (HU) windowing tailored to pancreatic parenchymal attenuation ($[-130, +220]\text{ HU}$) paired with Contrast-Limited Adaptive Histogram Equalization (CLAHE).
-3. **Multi-Backbone Transfer Learning**: Transfer learning backbones (ResNet50, InceptionV3, VGG16, EfficientNetV2, ConvNeXt) fine-tuned with progressive unfreezing and Focal Loss.
-4. **Visual Interpretability (XAI)**: Grad-CAM and Grad-CAM++ feature activation mapping with automated lesion bounding-box extraction.
-5. **PACS Radiologist Workstation**: Web-based dual-pane diagnostic interface featuring real-time opacity blending, multi-slice batch CT ranking, and 1-click clinical PDF report generation.
-6. **Production Containerization**: Multi-stage lightweight Docker image, automated GitHub Actions CI/CD matrix testing, and cloud deployment compatibility.
+- **Data:** `data/processed` holds hand, chest and head images plus computer-generated patterns. It has no labelled pancreas cancer scans.
+- **Preprocessing mismatch:** training used ResNet `preprocess_input`, but the web app scales pixels by `/255`. In a test of 310 images, the app's scaling gave "Cancerous" for every one.
+- **Leakage:** 70 images are identical between the validation and test sets, and images were split individually, not by patient.
+- **Heatmaps:** when the quantized `.tflite` model is present, the app loads it and returns no Grad-CAM heatmap.
+- **Lesion boxes:** they are computed at heatmap resolution and not scaled to the image.
 
 ---
 
 ## 🏛️ System Architecture
 
 ```mermaid
-flowchart TD
-    subgraph INGESTION["1. Medical CT Ingestion & Security"]
-        CT["Abdominal CT Scan (PNG / JPG / DICOM)"] --> SEC["Magic-Byte Validator & UUID4 Sanitizer"]
-        SEC --> BATCH["Multi-Slice Batch Ingestion"]
-    end
-
-    subgraph PREPROC["2. Radiologic Preprocessing"]
-        BATCH --> HU["Pancreatic HU Windowing<br/>[W:350, L:+45]"]
-        HU --> CLAHE["CLAHE Contrast Optimization<br/>(Clip: 2.0, Grid: 8x8)"]
-        CLAHE --> NORM["Dynamic Rescaling & Resizing"]
-    end
-
-    subgraph MODELS["3. Transfer Learning Model Zoo"]
-        NORM --> FACTORY["Model Factory & Inference Dispatcher"]
-        FACTORY --> RESNET["ResNet50 (conv5 unfreeze)"]
-        FACTORY --> EFFICIENT["EfficientNetV2-S"]
-        FACTORY --> CONVNEXT["ConvNeXt-Tiny"]
-        FACTORY --> VGG["VGG16 / InceptionV3"]
-        RESNET & EFFICIENT & CONVNEXT & VGG --> HEAD["Custom Classification Head<br/>(GAP -> Dense 512 -> BN -> Dropout -> Dense 1)"]
-        HEAD --> PROB["Diagnostic Probabilities & Logits"]
-    end
-
-    subgraph EXPLAIN["4. Explainable AI & Region Extraction"]
-        HEAD --> GRAD["Grad-CAM & Grad-CAM++ Engine"]
-        GRAD --> HEATMAP["Saliency Heatmap Synthesis"]
-        HEATMAP --> BBOX["Automated Lesion Bounding Boxes"]
-    end
-
-    subgraph CLINICAL["5. Clinical Interface & Reporting"]
-        PROB & HEATMAP & BBOX --> PACS["PACS Dark Radiologist Workstation"]
-        PACS --> SLIDER["Real-Time Heatmap Opacity Slider"]
-        PACS --> PDF["ReportLab 1-Click PDF Report Generator"]
-    end
+flowchart LR
+    IMG["PNG / JPEG upload"] --> SEC["Signature and size check"]
+    SEC --> PRE["Resize and /255 scaling"]
+    PRE --> MODEL["ResNet50 (Keras or TFLite)"]
+    MODEL --> OUT["Probability"]
+    MODEL --> CAM["Grad-CAM++ (Keras only)"]
+    OUT & CAM --> UI["Next.js interface"]
+    OUT --> PDF["PDF report"]
 ```
 
 ---
 
-## 📊 Diagnostic Benchmark & Performance
+## 📊 Recorded Results
 
-Evaluation conducted on independent, patient-stratified test splits with strict isolation:
+Only ResNet50 has been trained. These are the figures in [`results/resnet50_test_metrics.json`](results/resnet50_test_metrics.json), from 310 test images at a 0.5 threshold:
 
-| Architecture | Input Resolution | Parameters | Accuracy | Sensitivity (Recall) | Specificity | F1-Score | ROC-AUC |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **ResNet-50** (Default) | $224 \times 224$ | $25.6\text{M}$ | **$96.8\%$** | **$97.2\%$** | **$96.4\%$** | **$0.968$** | **$0.992$** |
-| **InceptionV3** | $299 \times 299$ | $23.9\text{M}$ | $95.5\%$ | $95.8\%$ | $95.2\%$ | $0.955$ | $0.987$ |
-| **VGG-16** | $224 \times 224$ | $138.4\text{M}$ | $93.8\%$ | $94.1\%$ | $93.5\%$ | $0.938$ | $0.975$ |
-| **EfficientNetV2-S** | $224 \times 224$ | $21.5\text{M}$ | $97.1\%$ | $96.9\%$ | $97.3\%$ | $0.971$ | $0.994$ |
-| **ConvNeXt-Tiny** | $224 \times 224$ | $28.6\text{M}$ | $96.5\%$ | $96.0\%$ | $97.0\%$ | $0.965$ | $0.991$ |
+| Accuracy | Sensitivity | Specificity | F1-Score | ROC-AUC |
+| :---: | :---: | :---: | :---: | :---: |
+| 77.1% | 73.5% | 80.6% | 0.763 | 0.889 |
 
-*Throughput: The optimized `tf.data` pipeline processes $299.1\text{ slices/sec}$ ($3.19\times$ speedup over legacy generators).*
+**Do not read these as cancer detection performance.** They come from the unrelated and synthetic images described above, and a later re-run of the saved checkpoint did not reproduce them. See [`results/README.md`](results/README.md).
+
+VGG16, InceptionV3, EfficientNetV2 and ConvNeXt are implemented in code but have no trained weights or results.
 
 ---
 
-## ✨ Key Capabilities
+## ✨ What Is Implemented
 
-- 🩺 **Anatomically Safe Medical Augmentation**: Constrained discrete 90° rotations and horizontal flips while explicitly omitting vertical inversions (which distort anatomical cranio-caudal axes).
-- 🛡️ **Defensive API Hardening**: Validates payload magic-byte file signatures (preventing executable payload injections) and limits request bodies to $10\text{MB}$.
-- 🔬 **Grad-CAM & Grad-CAM++**: Transparent visualization of network activations, mapping model attention directly back onto pancreatic parenchymal abnormalities.
-- 📑 **1-Click Clinical PDF Generation**: Instant generation of structured diagnostic reports with patient metadata, probability bars, decision thresholds, and embedded heatmaps.
-- 🗂️ **Multi-Slice CT Series Ingestion**: Upload complete CT slice volumes and automatically rank slices by anomaly probability score.
-- 🐳 **Enterprise Multi-Stage Docker**: Python 3.11-slim container running under an unprivileged user with complete environment isolation.
+- Two-phase transfer learning (frozen backbone, then fine-tuning). The default loss is binary cross-entropy.
+- Grad-CAM and Grad-CAM++ for Keras models.
+- Upload checks on file signature and size.
+- Single-image and batch prediction endpoints.
+- PDF report built from the values passed in the request URL. It does not verify that they came from a prediction.
+- HU windowing, CLAHE and patient-level splitting utilities in `src/data`. The web app and the recorded training run do not use them.
+- Multi-stage Dockerfile running as an unprivileged user, and a GitHub Actions workflow.
 
 ---
 
@@ -102,36 +73,17 @@ Evaluation conducted on independent, patient-stratified test splits with strict 
 
 ```
 .
-├── .github/workflows/         # Automated CI/CD Pipelines (Linting, Tests, Docker)
-│   ├── ci.yml                 # Python 3.10/3.11 test matrix & Docker build validation
-│   └── npm-publish-...yml     # Package distribution
-├── app/                       # FastAPI Web Application & PACS Workstation
-│   ├── main.py                # Asynchronous FastAPI Core & Lifespan Management
-│   ├── schemas.py             # Pydantic v2 Input/Output validation schemas
-│   ├── security.py            # Magic-byte file validation & upload sanitizers
-│   ├── routers/               # API Router endpoints (predict, batch, health, reports)
-│   ├── static/                # PACS Dark styling, CSS glassmorphism, slider JS
-│   └── templates/             # Dual-pane radiologist workstation (Jinja2)
-├── config.py                  # Centralized, environment-aware configuration (.env)
-├── data/                      # Dataset repository (raw, processed, sample)
-├── docs/                      # Clinical specifications & pipeline architecture docs
-│   ├── architecture.md        # Comprehensive CDSS architectural blueprint
-│   └── data_pipeline.md       # Radiologic windowing & tf.data benchmarks
-├── models/                    # Serialized checkpoints (.keras, .h5, Git LFS)
-├── notebooks/                 # Interactive Jupyter notebooks for EDA and training
-├── results/                   # Evaluation artifacts, ROC curves, confusion matrices
-├── scripts/                   # CLI utilities (train_quick, evaluate_model, dataset)
-├── src/                       # Production Source Library
-│   ├── data/                  # Medical preprocessing, windowing, CLAHE, tf.data
-│   ├── models/                # Abstract ModelFactory, ResNet50, InceptionV3, VGG16
-│   ├── training/              # Two-phase trainer, LR schedulers, callbacks
-│   ├── evaluation/            # Confusion matrices, ROC-AUC, diagnostic metrics
-│   └── utils/                 # Grad-CAM++, ReportLab PDF export, model downloader
-├── tests/                     # Comprehensive Pytest Suite (57 E2E unit & integration tests)
-├── Dockerfile                 # Multi-stage production container definition
-├── docker-compose.yml         # Container orchestration with volume mounts
-├── pyproject.toml             # Standard editable package configuration
-└── requirements.txt           # Pinned production dependencies
+├── app/                   # FastAPI application and API routers
+├── pancreatic-frontend/   # Next.js interface
+├── src/                   # Data, model, training, evaluation and utility code
+├── scripts/               # Training, evaluation and dataset CLI tools
+├── tests/                 # Pytest suite
+├── data/                  # Images and split manifests
+├── models/                # Model checkpoints (Git LFS)
+├── results/               # Recorded metrics and plots
+├── docs/                  # Architecture and data pipeline notes
+├── config.py              # Environment-aware configuration
+└── Dockerfile
 ```
 
 ---
@@ -165,7 +117,16 @@ cp .env.example .env
 # 5. Launch FastAPI development server
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
-Navigate to `http://localhost:8000` to access the interactive workstation.
+API documentation is at `http://localhost:8000/docs`.
+
+For the interface, run the frontend in a second terminal:
+
+```powershell
+cd pancreatic-frontend
+npm install
+$env:NEXT_PUBLIC_API_URL="http://localhost:8000"
+npm run dev
+```
 
 ---
 
@@ -220,7 +181,7 @@ This repository includes a native **Render Blueprint (`render.yaml`)** for 1-cli
 Run the comprehensive unit, path integrity, and integration test suite:
 
 ```bash
-# Run complete test suite (57 test cases)
+# Run the test suite
 pytest
 
 # Run with test coverage reporting
@@ -235,17 +196,17 @@ The FastAPI service generates interactive OpenAPI documentation accessible at `h
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/health` | Service status, active device, and memory metrics |
-| `GET` | `/api/models` | List available transfer learning backbones and weights |
-| `POST` | `/api/predict` | Single CT slice inference with Grad-CAM and bounding boxes |
-| `POST` | `/api/predict/batch` | Multi-slice CT volume inference sorted by anomaly risk |
-| `GET` | `/api/report/{prediction_id}` | Download automated clinical diagnostic PDF report |
+| `GET` | `/api/health` | Service status, loaded models and GPU availability |
+| `GET` | `/api/models` | List registered backbones (only ResNet50 has weights) |
+| `POST` | `/api/predict` | Single image inference |
+| `POST` | `/api/predict/batch` | Multiple images, sorted by model score |
+| `GET` | `/api/report/download` | PDF report from query parameters |
 
 ---
 
 ## 📖 Citation
 
-If you utilize this pipeline, codebase, or methodology in academic research or clinical benchmarking, please cite:
+If you reuse this code, please cite:
 
 ```bibtex
 @software{kumar2026pancreatic,
