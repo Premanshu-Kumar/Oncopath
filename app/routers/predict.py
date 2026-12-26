@@ -5,6 +5,7 @@ Provides high-performance async inference endpoints for single CT slices,
 returning validated diagnostic probabilities and Grad-CAM++ heatmaps.
 """
 
+import logging
 import time
 import uuid
 import base64
@@ -21,9 +22,10 @@ from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request
 import sys
 sys.path.append(str(Path(__file__).resolve().parent.parent.parent))
 import config
+from app import prediction_store
 from app.schemas import PredictionResponse, BoundingBox, BatchPredictionResponse, BatchPredictionItem
 from app.security import validate_image_payload
-from src.data.preprocessing import preprocess_image
+from src.data.dataset import prepare_input, resize_like_training
 from src.utils.gradcam import GradCAMPlusPlus, extract_lesion_bounding_boxes
 
 router = APIRouter(prefix="/api/predict", tags=["prediction"])
@@ -72,8 +74,7 @@ async def api_predict_image(
     target_size = model.img_size
 
     # Preprocess
-    img_resized = cv2.resize(raw_arr, target_size, interpolation=cv2.INTER_LANCZOS4).astype(np.float32) / 255.0
-    input_tensor = np.expand_dims(img_resized, axis=0)
+    input_tensor = prepare_input(resize_like_training(raw_arr, target_size), model_name.lower().strip())[np.newaxis]
 
     # Inference
     pred_res = model.predict(input_tensor, threshold=optimal_threshold)
@@ -85,27 +86,40 @@ async def api_predict_image(
     # Optional Grad-CAM++
     heatmap_b64 = None
     bounding_boxes = []
-    if generate_gradcam:
+    if generate_gradcam and model.model is not None:
         try:
-            cam = GradCAMPlusPlus(model.model, model_name=model_name)
+            cam = GradCAMPlusPlus(model.model, model_name=model_name.lower().strip())
             heatmap = cam.compute_heatmap(tf.convert_to_tensor(input_tensor, dtype=tf.float32), pred_index=0)
-            raw_boxes = extract_lesion_bounding_boxes(heatmap, threshold=0.55)
+
+            # Work at the uploaded image's size so boxes are in its pixel coordinates
+            heatmap_resized = cv2.resize(heatmap, (raw_arr.shape[1], raw_arr.shape[0]))
+            raw_boxes = extract_lesion_bounding_boxes(heatmap_resized, threshold=0.55)
             bounding_boxes = [BoundingBox(x=b[0], y=b[1], width=b[2], height=b[3]) for b in raw_boxes]
 
             # Generate overlay
-            heatmap_resized = cv2.resize(heatmap, (raw_arr.shape[1], raw_arr.shape[0]))
-            heatmap_color = cv2.applyColorMap(np.uint8(255 * heatmap_resized), cv2.COLORMAP_JET)
+            heatmap_color = cv2.applyColorMap(np.uint8(255 * np.clip(heatmap_resized, 0, 1)), cv2.COLORMAP_JET)
             heatmap_color = cv2.cvtColor(heatmap_color, cv2.COLOR_BGR2RGB)
             blended = np.uint8(raw_arr * 0.6 + heatmap_color * 0.4)
+            line = max(1, round(max(raw_arr.shape[:2]) / 250))
+            for x, y, w, h in raw_boxes:
+                cv2.rectangle(blended, (x, y), (x + w - 1, y + h - 1), (255, 255, 255), line)
 
             # Convert overlay to base64
             buffered = io.BytesIO()
             Image.fromarray(blended).save(buffered, format="JPEG", quality=85)
             heatmap_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
         except Exception:
-            pass
+            logging.getLogger(__name__).exception("Grad-CAM++ failed")
 
     elapsed_ms = (time.perf_counter() - start_time) * 1000.0
+
+    prediction_store.save(pred_id, {
+        "class_name": cls_name,
+        "probability": prob,
+        "confidence": conf,
+        "model_name": model_name.lower().strip(),
+        "optimal_threshold": optimal_threshold,
+    })
 
     return PredictionResponse(
         prediction_id=pred_id,
@@ -144,8 +158,7 @@ async def api_predict_batch(
             clean_name = validate_image_payload(content, filename=f.filename)
             pil_img = Image.open(io.BytesIO(content)).convert("RGB")
             raw_arr = np.array(pil_img)
-            img_resized = cv2.resize(raw_arr, target_size, interpolation=cv2.INTER_LANCZOS4).astype(np.float32) / 255.0
-            input_tensor = np.expand_dims(img_resized, axis=0)
+            input_tensor = prepare_input(resize_like_training(raw_arr, target_size), model_name.lower().strip())[np.newaxis]
             pred_res = model.predict(input_tensor, threshold=optimal_threshold)
             prob = float(pred_res["probability"])
             is_cancer = prob >= optimal_threshold

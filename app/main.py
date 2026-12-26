@@ -45,6 +45,14 @@ def load_model_if_available(model_name: str):
             return model
         except Exception as e:
             print(f"  ⚠ Could not load {model_name}: {e}")
+
+    # TFLite is only a fallback: it cannot produce Grad-CAM heatmaps
+    tflite_path = config.MODELS_DIR / "exported" / f"{model_name}_quantized.tflite"
+    if tflite_path.exists():
+        from src.models.tflite_wrapper import TFLiteModelWrapper
+        cfg = config.IMAGE_CONFIGS.get(model_name, {})
+        shape = tuple(cfg.get("input_shape", (224, 224, 3))[:2])
+        return TFLiteModelWrapper(tflite_path, img_size=shape)
     return None
 
 
@@ -181,6 +189,7 @@ async def api_models():
         has_checkpoint = (
             (config.MODELS_DIR / f"{name}_best.keras").exists()
             or (config.MODELS_DIR / f"{name}_phase2_best.keras").exists()
+            or (config.MODELS_DIR / "exported" / f"{name}_quantized.tflite").exists()
         )
         models_meta.append(ModelInfo(
             name=name,
@@ -197,13 +206,17 @@ async def api_models():
 
 
 # Import and include the prediction and report routers
-from app.routers.prediction import router as prediction_router
 from app.routers.predict import router as predict_api_router
 from app.routers.report import router as report_router
 
-app.include_router(prediction_router)
 app.include_router(predict_api_router)
 app.include_router(report_router)
+
+# Mount Next.js static build if it exists
+from fastapi.staticfiles import StaticFiles
+frontend_build_path = APP_DIR.parent / "pancreatic-frontend" / "out"
+if frontend_build_path.exists():
+    app.mount("/", StaticFiles(directory=str(frontend_build_path), html=True), name="frontend")
 
 
 # =============================================================================

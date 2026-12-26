@@ -26,6 +26,7 @@ matplotlib.use("Agg")
 import sys
 sys.path.append(str(Path(__file__).resolve().parent.parent.parent))
 import config
+from src.data.dataset import prepare_input
 
 
 class GradCAM:
@@ -160,8 +161,7 @@ class GradCAM:
         # Load and preprocess image
         img = load_img(image_path, target_size=target_size)
         img_array = img_to_array(img)
-        img_array_normalized = img_array / 255.0
-        img_tensor = np.expand_dims(img_array_normalized, axis=0)
+        img_tensor = prepare_input(img_array, self.model_name or config.DEFAULT_MODEL)[np.newaxis]
 
         # Build gradient model
         grad_model = self._get_conv_layer_model()

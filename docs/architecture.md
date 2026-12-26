@@ -14,7 +14,7 @@ The system is a FastAPI service with a Next.js interface around an image classif
 ```mermaid
 flowchart LR
     IMG["PNG / JPEG upload"] --> SEC["Signature and size check"]
-    SEC --> PRE["Resize and /255 scaling"]
+    SEC --> PRE["Resize and model-specific preprocessing"]
     PRE --> MODEL["ResNet50 (Keras or TFLite)"]
     MODEL --> OUT["Probability"]
     MODEL --> CAM["Grad-CAM++ (Keras only)"]
@@ -27,11 +27,11 @@ flowchart LR
 ## 🔬 2. Components
 
 - **Upload checks** (`app/security.py`): file signature and size are checked after the upload is read. DICOM signatures pass the check, but DICOM files cannot be decoded.
-- **Inference** (`app/routers/predict.py`): images are resized and divided by 255. This does not match the ResNet `preprocess_input` used in training.
+- **Inference** (`app/routers/predict.py`): images are resized and scaled the same way as in training (`prepare_input`).
 - **Models** (`src/models`): a factory registers several backbones. Only ResNet50 has trained weights.
 - **Training** (`src/training`): frozen-backbone phase, then fine-tuning, with binary cross-entropy by default.
-- **Explainability** (`src/utils/gradcam.py`): Grad-CAM++ for Keras models. Lesion boxes are not scaled to image coordinates.
-- **Reports** (`src/utils/report_generator.py`): PDF built from request parameters, without verification.
+- **Explainability** (`src/utils/gradcam.py`): Grad-CAM++ for Keras models, with activation boxes in image coordinates.
+- **Reports** (`src/utils/report_generator.py`): PDF for a prediction held in the server's memory.
 - **Not used in inference:** HU windowing, CLAHE and patient-level splitting exist in `src/data` as utilities.
 
 ---

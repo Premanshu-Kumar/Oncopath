@@ -4,9 +4,20 @@
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# Stage 1: Build Dependencies
+# Stage 1: Build Next.js Frontend
 # -----------------------------------------------------------------------------
-FROM python:3.11-slim AS builder
+FROM node:20-slim AS frontend-builder
+WORKDIR /app
+ENV NEXT_PUBLIC_API_URL=""
+COPY pancreatic-frontend/package.json pancreatic-frontend/package-lock.json ./
+RUN npm install
+COPY pancreatic-frontend/ ./
+RUN npm run build
+
+# -----------------------------------------------------------------------------
+# Stage 2: Build Python Dependencies
+# -----------------------------------------------------------------------------
+FROM python:3.11-slim AS python-builder
 
 WORKDIR /build
 
@@ -52,7 +63,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy installed python dependencies from builder
-COPY --from=builder /opt/venv /opt/venv
+COPY --from=python-builder /opt/venv /opt/venv
 
 # Create unprivileged application user
 RUN groupadd -g 10001 appuser && \
@@ -60,6 +71,8 @@ RUN groupadd -g 10001 appuser && \
 
 # Copy application source code
 COPY . /app
+# Copy built Next.js frontend
+COPY --from=frontend-builder /app/out /app/pancreatic-frontend/out
 
 # Ensure proper write permissions for runtime directories
 RUN mkdir -p /app/app/uploads /app/results /app/models /app/data && \

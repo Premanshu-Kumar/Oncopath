@@ -18,6 +18,7 @@ from tensorflow.keras.preprocessing.image import load_img, img_to_array
 import sys
 sys.path.append(str(Path(__file__).resolve().parent.parent.parent))
 import config
+from src.data.dataset import prepare_input
 
 
 class BaseCancerModel(ABC):
@@ -277,29 +278,20 @@ class BaseCancerModel(ABC):
         if self.model is None:
             raise ValueError("No model loaded. Call build() or load() first.")
 
-        # Handle numpy array vs file path
+        # A 4D array is already preprocessed; a 3D array or a path holds raw pixels
         if isinstance(image_input, np.ndarray):
-            arr = image_input.astype(np.float32)
-            if arr.ndim == 3:
-                # Shape (H, W, C)
+            if image_input.ndim == 4:
+                img_array = image_input.astype(np.float32)
+            elif image_input.ndim == 3:
+                arr = image_input
                 if arr.shape[:2] != self.img_size:
-                    arr = cv2.resize(arr, self.img_size, interpolation=cv2.INTER_LANCZOS4)
-                if arr.max() > 1.0:
-                    arr = arr / 255.0
-                img_array = np.expand_dims(arr, axis=0)
-            elif arr.ndim == 4:
-                # Shape (B, H, W, C)
-                if arr.max() > 1.0:
-                    arr = arr / 255.0
-                img_array = arr
+                    arr = cv2.resize(arr, self.img_size[::-1], interpolation=cv2.INTER_NEAREST)
+                img_array = prepare_input(arr, self.model_name)[np.newaxis]
             else:
-                raise ValueError(f"Expected 3D or 4D array, got shape {arr.shape}")
+                raise ValueError(f"Expected 3D or 4D array, got shape {image_input.shape}")
         else:
-            # Load and preprocess the image from path
             img = load_img(str(image_input), target_size=self.img_size)
-            img_array = img_to_array(img)
-            img_array = img_array / 255.0  # Normalize
-            img_array = np.expand_dims(img_array, axis=0)  # Add batch dimension
+            img_array = prepare_input(img_to_array(img), self.model_name)[np.newaxis]
 
         # Predict
         probability = float(self.model.predict(img_array, verbose=0)[0][0])

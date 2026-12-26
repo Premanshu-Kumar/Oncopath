@@ -50,6 +50,19 @@ def _get_preprocessing_function(model_name: str):
         return None
 
 
+def prepare_input(image: np.ndarray, model_name: str) -> np.ndarray:
+    """Scale raw 0-255 RGB pixels the same way the training generators do."""
+    arr = np.array(image, dtype=np.float32)  # copy: preprocess_input edits in place
+    preprocess_fn = _get_preprocessing_function(model_name)
+    return preprocess_fn(arr) if preprocess_fn else arr / 255.0
+
+
+def resize_like_training(image: np.ndarray, target_size) -> np.ndarray:
+    """Nearest-neighbour resize, matching Keras flow_from_directory."""
+    height, width = target_size
+    return np.array(Image.fromarray(image).resize((width, height), Image.NEAREST))
+
+
 def resolve_dataset_root(custom_path: Optional[str] = None) -> Path:
     """
     Resolve dataset directory, prioritizing custom path, then DATA_DIR from environment,

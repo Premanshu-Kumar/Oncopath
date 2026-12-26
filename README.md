@@ -21,10 +21,8 @@
 The application pipeline runs end to end. The model and dataset do not work for the stated medical task:
 
 - **Data:** `data/processed` holds hand, chest and head images plus computer-generated patterns. It has no labelled pancreas cancer scans.
-- **Preprocessing mismatch:** training used ResNet `preprocess_input`, but the web app scales pixels by `/255`. In a test of 310 images, the app's scaling gave "Cancerous" for every one.
 - **Leakage:** 70 images are identical between the validation and test sets, and images were split individually, not by patient.
-- **Heatmaps:** when the quantized `.tflite` model is present, the app loads it and returns no Grad-CAM heatmap.
-- **Lesion boxes:** they are computed at heatmap resolution and not scaled to the image.
+- **Heatmaps:** they need the `.keras` checkpoint; the `.tflite` fallback cannot produce them. Highlighted boxes show model activation, not lesions.
 
 ---
 
@@ -33,7 +31,7 @@ The application pipeline runs end to end. The model and dataset do not work for 
 ```mermaid
 flowchart LR
     IMG["PNG / JPEG upload"] --> SEC["Signature and size check"]
-    SEC --> PRE["Resize and /255 scaling"]
+    SEC --> PRE["Resize and model-specific preprocessing"]
     PRE --> MODEL["ResNet50 (Keras or TFLite)"]
     MODEL --> OUT["Probability"]
     MODEL --> CAM["Grad-CAM++ (Keras only)"]
@@ -63,7 +61,7 @@ VGG16, InceptionV3, EfficientNetV2 and ConvNeXt are implemented in code but have
 - Grad-CAM and Grad-CAM++ for Keras models.
 - Upload checks on file signature and size.
 - Single-image and batch prediction endpoints.
-- PDF report built from the values passed in the request URL. It does not verify that they came from a prediction.
+- PDF report for a prediction the running server made (kept in memory, lost on restart).
 - HU windowing, CLAHE and patient-level splitting utilities in `src/data`. The web app and the recorded training run do not use them.
 - Multi-stage Dockerfile running as an unprivileged user, and a GitHub Actions workflow.
 
@@ -200,7 +198,7 @@ The FastAPI service generates interactive OpenAPI documentation accessible at `h
 | `GET` | `/api/models` | List registered backbones (only ResNet50 has weights) |
 | `POST` | `/api/predict` | Single image inference |
 | `POST` | `/api/predict/batch` | Multiple images, sorted by model score |
-| `GET` | `/api/report/download` | PDF report from query parameters |
+| `GET` | `/api/report/download` | PDF report for a `prediction_id` |
 
 ---
 

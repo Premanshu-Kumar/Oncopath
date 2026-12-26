@@ -11,6 +11,7 @@ from fastapi.responses import Response
 
 import sys
 sys.path.append(str(Path(__file__).resolve().parent.parent.parent))
+from app import prediction_store
 from src.utils.report_generator import generate_diagnostic_pdf
 
 router = APIRouter(prefix="/api/report", tags=["report"])
@@ -18,28 +19,18 @@ router = APIRouter(prefix="/api/report", tags=["report"])
 
 @router.get("/download")
 async def download_diagnostic_pdf(
-    patient_id: str = Query(default="PATIENT-001"),
-    class_name: str = Query(default="Cancerous"),
-    probability: float = Query(default=0.92),
-    confidence: float = Query(default=0.92),
-    model_name: str = Query(default="resnet50"),
-    optimal_threshold: float = Query(default=0.50),
+    prediction_id: str = Query(..., description="ID returned by /api/predict"),
+    patient_id: str = Query(default="PATIENT-001", pattern=r"^[A-Za-z0-9_-]{1,64}$"),
 ):
     """
-    Generate and stream a standardized diagnostic PDF report.
+    Generate a PDF report for a prediction this server made.
     """
-    pdf_bytes = generate_diagnostic_pdf(
-        patient_id=patient_id,
-        class_name=class_name,
-        probability=probability,
-        confidence=confidence,
-        model_name=model_name,
-        optimal_threshold=optimal_threshold,
-    )
+    result = prediction_store.get(prediction_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Prediction not found. Run the analysis again.")
 
-    filename = f"Clinical_Report_{patient_id}_{model_name}.pdf"
-    headers = {
-        "Content-Disposition": f'attachment; filename="{filename}"',
-        "Content-Type": "application/pdf",
-    }
+    pdf_bytes = generate_diagnostic_pdf(patient_id=patient_id, **result)
+
+    filename = f"Research_Report_{patient_id}_{result['model_name']}.pdf"
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
     return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)

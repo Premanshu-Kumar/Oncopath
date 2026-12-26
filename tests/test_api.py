@@ -118,18 +118,32 @@ class TestFastAPIEndpoints:
         assert "models" in data
         assert data["total_models"] >= 5
 
-    def test_web_routes_ok(self, client):
-        """Verify all HTML web routes return 200."""
-        for path in ["/", "/detect", "/pacs"]:
-            res = client.get(path)
-            assert res.status_code == 200
 
-    def test_api_report_download(self, client):
-        """Verify clinical PDF report download returns valid PDF bytes."""
-        res = client.get("/api/report/download?patient_id=TEST-001&class_name=Normal&probability=0.08&confidence=0.92&model_name=resnet50")
+
+    def test_api_report_download(self, client, sample_upload_image):
+        """A report is produced only for a prediction the server made."""
+        with open(sample_upload_image, "rb") as f:
+            prediction = client.post(
+                "/api/predict",
+                files={"file": ("test.png", f, "image/png")},
+                data={"generate_gradcam": "false"},
+            ).json()
+        res = client.get(f"/api/report/download?prediction_id={prediction['prediction_id']}")
         assert res.status_code == 200
         assert res.headers["content-type"] == "application/pdf"
         assert res.content.startswith(b"%PDF")
+
+    def test_api_report_rejects_made_up_results(self, client):
+        res = client.get("/api/report/download?prediction_id=made-up&class_name=Cancerous&probability=0.99")
+        assert res.status_code == 404
+
+    def test_api_predict_returns_heatmap(self, client, sample_upload_image):
+        """Grad-CAM++ must work and boxes must fit inside the uploaded image."""
+        with open(sample_upload_image, "rb") as f:
+            data = client.post("/api/predict", files={"file": ("test.png", f, "image/png")}).json()
+        assert data["heatmap_base64"]
+        for box in data["bounding_boxes"]:
+            assert box["x"] + box["width"] <= 224 and box["y"] + box["height"] <= 224
 
     def test_api_predict_endpoint(self, client, sample_upload_image):
         """Verify async prediction endpoint executes successfully."""
