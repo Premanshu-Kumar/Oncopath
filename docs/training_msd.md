@@ -83,3 +83,31 @@ outlines, which the app does not have.
 
 One limit of the labels themselves: every "Normal" slice comes from a patient with a tumour, and
 some show effects of the disease such as stents or widened ducts.
+
+## Segmentation model (December 2026)
+
+`scripts/train_segmentation.py` trains a small 2D U-Net (about 2 million parameters) to outline
+the pancreas and tumour. It uses the same patient split.
+
+```
+python scripts/train_segmentation.py prepare
+python scripts/train_segmentation.py train --hours 4
+python scripts/train_segmentation.py evaluate
+```
+
+First run: CPU only, stopped after 28 epochs when the validation score had not improved for 10.
+Tested on every slice of the 42 test patients.
+
+| Measure | Result |
+|---|---|
+| Pancreas and tumour together, mean Dice per patient | 0.69 |
+| Tumour, mean / median Dice per patient | 0.24 / 0.15 |
+| Patients with tumour Dice above 0.5 | 8 of 42 |
+| Patients whose tumour was missed completely | 14 of 42 |
+| Slice-level AUC on the same 1328 slices as the classifier | 0.68 (classifier: 0.49) |
+
+Dice runs from 0 (no overlap with the reference outline) to 1 (exact match).
+
+It finds the pancreas reasonably well and the tumour poorly. **It is not fit for any medical use.**
+Every test patient has a tumour, so these numbers say nothing about false alarms in healthy people.
+The model is not connected to the web app.
