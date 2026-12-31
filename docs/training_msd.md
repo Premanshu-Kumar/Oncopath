@@ -41,11 +41,7 @@ repository, unzip into it and run the Linux commands.
 
 ## 3. Use the model
 
-Copy `models/msd/resnet50_best.keras` to `models/` only after checking the test results.
-Remove `models/exported/resnet50_quantized.tflite`, which belongs to the old model.
-
-Uploaded images must look like the training slices: axial CT with a soft-tissue window
-(-130 to 220 HU).
+This classifier is not used by the web app.
 
 ## First run: not usable (December 2026)
 
@@ -110,4 +106,10 @@ Dice runs from 0 (no overlap with the reference outline) to 1 (exact match).
 
 It finds the pancreas reasonably well and the tumour poorly. **It is not fit for any medical use.**
 Every test patient has a tumour, so these numbers say nothing about false alarms in healthy people.
-The model is not connected to the web app.
+
+### Use in the web app
+
+The app serves the best model (saved without optimiser state) as `models/pancreas_unet.keras`.
+A slice is flagged when at least 2 pixels, at 192 x 192, are labelled tumour. The number was chosen
+on validation patients (sensitivity 0.49, specificity 0.84). On the 1328 labelled test slices it
+gave sensitivity 0.49 and specificity 0.82.

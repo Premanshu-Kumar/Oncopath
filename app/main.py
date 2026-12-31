@@ -15,7 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 import config
-from src.models.model_factory import ModelFactory
+from src.models.segmentation import MODEL_NAME, SIZE, PancreasSegmenter
 
 # =============================================================================
 # Global model cache
@@ -27,52 +27,18 @@ UPLOAD_DIR = APP_DIR / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def load_model_if_available(model_name: str):
-    """Attempt to load a saved model. Returns None if not found."""
-    model_path = config.MODELS_DIR / f"{model_name}_best.keras"
-    phase2_path = config.MODELS_DIR / f"{model_name}_phase2_best.keras"
+def model_path() -> Path:
+    return config.MODELS_DIR / f"{MODEL_NAME}.keras"
 
-    path_to_load = None
-    if model_path.exists():
-        path_to_load = str(model_path)
-    elif phase2_path.exists():
-        path_to_load = str(phase2_path)
 
-    if path_to_load:
+def get_model():
+    """Load the segmentation model on first use. Returns None if it cannot be loaded."""
+    if MODEL_NAME not in _loaded_models and model_path().exists():
         try:
-            model = ModelFactory.create(model_name)
-            model.load(path_to_load)
-            return model
+            _loaded_models[MODEL_NAME] = PancreasSegmenter(model_path())
         except Exception as e:
-            print(f"  ⚠ Could not load {model_name}: {e}")
-
-    # TFLite is only a fallback: it cannot produce Grad-CAM heatmaps
-    tflite_path = config.MODELS_DIR / "exported" / f"{model_name}_quantized.tflite"
-    if tflite_path.exists():
-        from src.models.tflite_wrapper import TFLiteModelWrapper
-        cfg = config.IMAGE_CONFIGS.get(model_name, {})
-        shape = tuple(cfg.get("input_shape", (224, 224, 3))[:2])
-        return TFLiteModelWrapper(tflite_path, img_size=shape)
-    return None
-
-
-def get_model(model_name: str):
-    """Retrieve model instance from global cache or load from disk on-demand."""
-    name = model_name.lower().strip()
-    if name in _loaded_models:
-        return _loaded_models[name]
-
-    # Free memory if another model is already loaded (keeps RAM under 512MB on Render Free Tier)
-    if _loaded_models:
-        _loaded_models.clear()
-        import gc
-        gc.collect()
-
-    model = load_model_if_available(name)
-    if model:
-        _loaded_models[name] = model
-        return model
-    return None
+            print(f"  ⚠ Could not load {MODEL_NAME}: {e}")
+    return _loaded_models.get(MODEL_NAME)
 
 
 @asynccontextmanager
@@ -80,21 +46,10 @@ async def lifespan(app: FastAPI):
     """Fast, low-memory startup with on-demand model loading."""
     print("\n🔬 Cancer Detection System — Starting up...")
 
-    available_checkpoints = []
-    for name in ModelFactory.list_models():
-        model_path = config.MODELS_DIR / f"{name}_best.keras"
-        phase2_path = config.MODELS_DIR / f"{name}_phase2_best.keras"
-        if model_path.exists() or phase2_path.exists():
-            available_checkpoints.append(name)
-            print(f"  ✓ Model checkpoint available (on-demand): {name}")
-        else:
-            print(f"  ○ Checkpoint not found: {name}")
-
-    if not available_checkpoints:
-        print("  ⚠ No trained model checkpoints found. Train a model first.")
-        print("    Run: python -m src.training.trainer --model resnet50")
+    if model_path().exists():
+        print(f"  ✓ Model available (loaded on first use): {MODEL_NAME}")
     else:
-        print(f"  ✓ Ready with {len(available_checkpoints)} available model(s).")
+        print(f"  ⚠ Model not found: {model_path()}")
 
     yield
 
@@ -111,7 +66,7 @@ async def lifespan(app: FastAPI):
 # =============================================================================
 app = FastAPI(
     title="Cancer Detection System",
-    description="Pancreatic Cancer Detection Using Transfer Learning",
+    description="Research demo: pancreas and tumour outlining on CT slices",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -131,20 +86,6 @@ app.add_middleware(
 # =============================================================================
 # Routes
 # =============================================================================
-def get_available_model_names():
-    """Return registered model names that have checkpoints on disk or are currently loaded."""
-    checkpoint_models = [
-        name for name in ModelFactory.list_models()
-        if (config.MODELS_DIR / f"{name}_best.keras").exists()
-        or (config.MODELS_DIR / f"{name}_phase2_best.keras").exists()
-    ]
-    if config.DEFAULT_MODEL in checkpoint_models:
-        checkpoint_models.remove(config.DEFAULT_MODEL)
-        checkpoint_models.insert(0, config.DEFAULT_MODEL)
-    return checkpoint_models or list(_loaded_models.keys()) or [config.DEFAULT_MODEL]
-
-
-
 from datetime import datetime, timezone
 from app.schemas import HealthResponse, ModelListResponse, ModelInfo
 
@@ -162,10 +103,7 @@ async def api_health():
     return HealthResponse(
         status="healthy",
         version="2.0.0",
-        loaded_models=list(_loaded_models.keys()) or [
-            name for name in ModelFactory.list_models()
-            if (config.MODELS_DIR / f"{name}_best.keras").exists() or (config.MODELS_DIR / f"{name}_phase2_best.keras").exists()
-        ],
+        loaded_models=[MODEL_NAME] if model_path().exists() else [],
         gpu_available=has_gpu,
         timestamp=datetime.now(timezone.utc).isoformat(),
     )
@@ -173,36 +111,15 @@ async def api_health():
 
 @app.get("/api/models", response_model=ModelListResponse, tags=["models"])
 async def api_models():
-    """Retrieve metadata and status for all registered transfer learning backbones."""
-    descriptions = {
-        "resnet50": "Residual Network with skip connections for deep CT feature extraction",
-        "vgg16": "Classic sequential architecture with small 3x3 receptive fields",
-        "inceptionv3": "Multi-scale parallel convolutional kernels for varying lesion diameters",
-        "efficientnet": "High-efficiency fused-MBConv backbone with progressive regularization",
-        "efficientnetv2": "High-efficiency fused-MBConv backbone with progressive regularization",
-        "convnext": "Modern pure-convolutional vision backbone with 7x7 depthwise filters",
-    }
-    models_meta = []
-    for name in ModelFactory.list_models():
-        cfg = config.IMAGE_CONFIGS.get(name, {})
-        shape = list(cfg.get("input_shape", (224, 224, 3)))
-        has_checkpoint = (
-            (config.MODELS_DIR / f"{name}_best.keras").exists()
-            or (config.MODELS_DIR / f"{name}_phase2_best.keras").exists()
-            or (config.MODELS_DIR / "exported" / f"{name}_quantized.tflite").exists()
-        )
-        models_meta.append(ModelInfo(
-            name=name,
-            display_name=name.upper(),
-            input_shape=shape,
-            is_loaded=(name in _loaded_models or has_checkpoint),
-            description=descriptions.get(name, "Deep transfer learning medical backbone"),
-        ))
-    return ModelListResponse(
-        default_model=config.DEFAULT_MODEL,
-        total_models=len(models_meta),
-        models=models_meta,
+    """Describe the model the app serves."""
+    model = ModelInfo(
+        name=MODEL_NAME,
+        display_name="Pancreas U-Net",
+        input_shape=[SIZE, SIZE, 1],
+        is_loaded=model_path().exists(),
+        description="Small U-Net that outlines the pancreas and tumour-like areas",
     )
+    return ModelListResponse(default_model=MODEL_NAME, total_models=1, models=[model])
 
 
 # Import and include the prediction and report routers

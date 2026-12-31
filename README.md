@@ -8,21 +8,19 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy)
 
-> **An educational project that applies transfer learning and Grad-CAM to image classification, with a FastAPI backend and a Next.js frontend.**
+> **An educational project that outlines the pancreas and tumour-like areas on CT slices, with a FastAPI backend and a Next.js frontend.**
 
 ---
 
-> ⚠️ **This model cannot detect pancreatic cancer.** It was not trained on labelled pancreas scans, and the web app's predictions are meaningless. It is not a medical device and must not be used for diagnosis, triage or treatment.
+> ⚠️ **Not a medical device.** The model misses about half of tumour slices. Do not use it for diagnosis, triage or treatment.
 
 ---
 
 ## 📌 Current Status
 
-The application pipeline runs end to end. The model and dataset do not work for the stated medical task:
-
-- **Data:** `data/processed` holds hand, chest and head images plus computer-generated patterns. It has no labelled pancreas cancer scans.
-- **Leakage:** 70 images are identical between the validation and test sets, and images were split individually, not by patient.
-- **Heatmaps:** they need the `.keras` checkpoint; the `.tflite` fallback cannot produce them. Highlighted boxes show model activation, not lesions.
+- **App model:** a small 2D U-Net (`models/pancreas_unet.keras`) trained on the Medical Segmentation Decathlon pancreas set, with patients kept separate between training, validation and test.
+- **Input:** one full axial abdominal CT slice in a soft-tissue window, displayed the usual way. Other images give meaningless output.
+- **Limit:** every patient in the dataset has a tumour, so the false-alarm rate in healthy people is unknown.
 
 ---
 
@@ -31,34 +29,35 @@ The application pipeline runs end to end. The model and dataset do not work for 
 ```mermaid
 flowchart LR
     IMG["PNG / JPEG upload"] --> SEC["Signature and size check"]
-    SEC --> PRE["Resize and model-specific preprocessing"]
-    PRE --> MODEL["ResNet50 (Keras or TFLite)"]
-    MODEL --> OUT["Probability"]
-    MODEL --> CAM["Grad-CAM++ (Keras only)"]
-    OUT & CAM --> UI["Next.js interface"]
+    SEC --> PRE["Central crop, resize to 192 px"]
+    PRE --> MODEL["U-Net"]
+    MODEL --> OUT["Pancreas and tumour outlines"]
+    OUT --> UI["Next.js interface"]
     OUT --> PDF["PDF report"]
 ```
 
 ---
 
-## 📊 Recorded Results
+## 📊 Test Results
 
-Only ResNet50 has been trained. These are the figures in [`results/resnet50_test_metrics.json`](results/resnet50_test_metrics.json), from 310 test images at a 0.5 threshold:
+On the 42 test patients (details in [`docs/training_msd.md`](docs/training_msd.md)):
 
-| Accuracy | Sensitivity | Specificity | F1-Score | ROC-AUC |
-| :---: | :---: | :---: | :---: | :---: |
-| 77.1% | 73.5% | 80.6% | 0.763 | 0.889 |
+| Measure | Result |
+| :--- | :---: |
+| Pancreas and tumour together, mean Dice | 0.69 |
+| Tumour, mean Dice | 0.24 |
+| Tumour slices flagged by the app | 49% |
+| Slices without tumour flagged by mistake | 18% |
 
-**Do not read these as cancer detection performance.** They come from the unrelated and synthetic images described above, and a later re-run of the saved checkpoint did not reproduce them. See [`results/README.md`](results/README.md).
-
-VGG16, InceptionV3, EfficientNetV2 and ConvNeXt are implemented in code but have no trained weights or results.
+The older classifiers in `src/models` are not used by the app. Their recorded figures in
+[`results/README.md`](results/README.md) come from unrelated and synthetic images.
 
 ---
 
 ## ✨ What Is Implemented
 
-- Two-phase transfer learning (frozen backbone, then fine-tuning). The default loss is binary cross-entropy.
-- Grad-CAM and Grad-CAM++ for Keras models.
+- U-Net training and evaluation for pancreas and tumour outlining (`scripts/train_segmentation.py`).
+- Transfer-learning classifiers and Grad-CAM code from the earlier approach (not used by the app).
 - Upload checks on file signature and size.
 - Single-image and batch prediction endpoints.
 - PDF report for a prediction the running server made (kept in memory, lost on restart).
@@ -195,9 +194,9 @@ The FastAPI service generates interactive OpenAPI documentation accessible at `h
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/api/health` | Service status, loaded models and GPU availability |
-| `GET` | `/api/models` | List registered backbones (only ResNet50 has weights) |
+| `GET` | `/api/models` | Describe the served model |
 | `POST` | `/api/predict` | Single image inference |
-| `POST` | `/api/predict/batch` | Multiple images, sorted by model score |
+| `POST` | `/api/predict/batch` | Multiple images, largest tumour-like area first |
 | `GET` | `/api/report/download` | PDF report for a `prediction_id` |
 
 ---

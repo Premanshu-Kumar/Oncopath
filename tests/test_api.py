@@ -3,6 +3,8 @@ Tests for FastAPI Web Application
 ====================================
 """
 
+import base64
+import io
 import os
 from pathlib import Path
 
@@ -29,7 +31,7 @@ def trained_model():
     """Skip when the Git LFS weights are not downloaded, as in CI."""
     from app.main import get_model
 
-    if get_model(config.DEFAULT_MODEL) is None:
+    if get_model() is None:
         pytest.skip("Model weights not available")
 
 
@@ -120,12 +122,13 @@ class TestFastAPIEndpoints:
         assert "timestamp" in data
 
     def test_api_models_endpoint(self, client):
-        """Verify /api/models lists all registered backbones."""
+        """Verify /api/models lists the served model."""
         res = client.get("/api/models")
         assert res.status_code == 200
         data = res.json()
         assert "models" in data
-        assert data["total_models"] >= 5
+        assert data["default_model"] == "pancreas_unet"
+        assert data["total_models"] == 1
 
 
 
@@ -135,7 +138,6 @@ class TestFastAPIEndpoints:
             prediction = client.post(
                 "/api/predict",
                 files={"file": ("test.png", f, "image/png")},
-                data={"generate_gradcam": "false"},
             ).json()
         res = client.get(f"/api/report/download?prediction_id={prediction['prediction_id']}")
         assert res.status_code == 200
@@ -146,27 +148,17 @@ class TestFastAPIEndpoints:
         res = client.get("/api/report/download?prediction_id=made-up&class_name=Cancerous&probability=0.99")
         assert res.status_code == 404
 
-    def test_api_predict_returns_heatmap(self, client, sample_upload_image, trained_model):
-        """Grad-CAM++ must work and boxes must fit inside the uploaded image."""
-        with open(sample_upload_image, "rb") as f:
-            data = client.post("/api/predict", files={"file": ("test.png", f, "image/png")}).json()
-        assert data["heatmap_base64"]
-        for box in data["bounding_boxes"]:
-            assert box["x"] + box["width"] <= 224 and box["y"] + box["height"] <= 224
-
     def test_api_predict_endpoint(self, client, sample_upload_image, trained_model):
-        """Verify async prediction endpoint executes successfully."""
+        """Outlines come back as an image the size of the upload, with boxes inside it."""
         with open(sample_upload_image, "rb") as f:
-            res = client.post(
-                "/api/predict",
-                files={"file": ("test.png", f, "image/png")},
-                data={"model_name": "resnet50", "generate_gradcam": "false"},
-            )
+            res = client.post("/api/predict", files={"file": ("test.png", f, "image/png")})
         assert res.status_code == 200
         data = res.json()
-        assert "class_name" in data
-        assert data["class_name"] in ["Normal", "Cancerous"]
-        assert 0.0 <= data["probability"] <= 1.0
+        assert isinstance(data["tumour_found"], bool)
+        overlay = Image.open(io.BytesIO(base64.b64decode(data["overlay_base64"])))
+        assert overlay.size == (224, 224)
+        for box in data["bounding_boxes"]:
+            assert box["x"] + box["width"] <= 224 and box["y"] + box["height"] <= 224
 
 
 class TestSecuritySanitization:

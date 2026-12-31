@@ -42,36 +42,29 @@ class BoundingBox(BaseModel):
 
 
 class PredictionResponse(BaseModel):
-    """Clinical prediction response schema."""
+    """Outlines for one CT slice. Unvalidated research output."""
     prediction_id: str = Field(description="Unique UUID for this inference request")
-    class_name: str = Field(description="Diagnostic classification ('Cancerous' or 'Normal')")
-    is_cancerous: bool = Field(description="Binary flag for clinical cancer detection")
-    probability: float = Field(ge=0.0, le=1.0, description="Raw model malignancy probability")
-    confidence: float = Field(ge=0.0, le=1.0, description="Diagnostic classification confidence")
-    model_used: str = Field(description="Model backbone employed for inference")
+    pancreas_found: bool = Field(description="The model outlined some pancreas")
+    tumour_found: bool = Field(description="The model outlined a tumour-like area")
+    model_used: str = Field(description="Model used for inference")
     inference_time_ms: float = Field(description="Inference execution duration in milliseconds")
-    optimal_threshold: float = Field(default=0.50, description="Youden J optimal diagnostic threshold")
-    bounding_boxes: List[BoundingBox] = Field(default_factory=list, description="Detected lesion bounding boxes")
-    heatmap_base64: Optional[str] = Field(default=None, description="Base64 encoded Grad-CAM++ overlay image")
+    bounding_boxes: List[BoundingBox] = Field(default_factory=list, description="Boxes around tumour-like areas")
+    overlay_base64: str = Field(description="PNG of the slice with the outlines drawn on it")
 
 
 class BatchPredictionItem(BaseModel):
-    """Individual slice prediction in multi-slice CT series."""
+    """One slice of a batch."""
     slice_index: int
     filename: str
-    class_name: str
-    is_cancerous: bool
-    probability: float
-    confidence: float
-    anomaly_rank: int
+    pancreas_found: bool
+    tumour_found: bool
+    tumour_pixels: int
+    rank: int
 
 
 class BatchPredictionResponse(BaseModel):
-    """Aggregated multi-slice CT batch analysis response."""
+    """Batch results, largest tumour-like area first."""
     batch_id: str
     total_slices: int
-    cancerous_count: int
-    normal_count: int
-    highest_probability: float
-    top_suspicious_slice: Optional[str]
+    flagged_count: int
     slices: List[BatchPredictionItem]
