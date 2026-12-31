@@ -3,7 +3,8 @@
 # =============================================================================
 
 # Deep Learning & Model Training
-tensorflow>=2.12.0
+# Below 2.22: the app uses tf.lite.Interpreter, which TensorFlow has deprecated
+tensorflow>=2.12.0,<2.22
 keras>=2.12.0
 
 # Numerical & Data Operations

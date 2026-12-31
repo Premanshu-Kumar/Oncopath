@@ -107,9 +107,42 @@ Dice runs from 0 (no overlap with the reference outline) to 1 (exact match).
 It finds the pancreas reasonably well and the tumour poorly. **It is not fit for any medical use.**
 Every test patient has a tumour, so these numbers say nothing about false alarms in healthy people.
 
+## Stronger model (December 2026)
+
+`scripts/train_segmentation_v2.py` trains a U-Net whose encoder is an ImageNet-pretrained ResNet50
+(10.9 million parameters), at 256 x 256 instead of 192 x 192. Patient split and data are unchanged.
+
+```
+python scripts/train_segmentation_v2.py prepare
+python scripts/train_segmentation_v2.py train --hours 8
+python scripts/train_segmentation_v2.py evaluate
+python scripts/train_segmentation_v2.py export
+```
+
+Trained on CPU for 36 epochs. The best epoch was chosen on validation patients, and both models were
+then scored the same way.
+
+| Measure | Small U-Net, val | ResNet50 U-Net, val | Small U-Net, test | ResNet50 U-Net, test |
+|---|---|---|---|---|
+| Pancreas and tumour together, mean Dice | 0.70 | 0.74 | 0.69 | 0.74 |
+| Tumour, mean Dice | 0.28 | 0.40 | 0.24 | 0.31 |
+| Tumour, median Dice | 0.17 | 0.43 | 0.15 | 0.33 |
+| Patients with tumour Dice above 0.5 | 11 | 18 | 8 | 10 |
+| Patients whose tumour was missed completely | 13 | 3 | 14 | 11 |
+| Slice-level AUC (tumour area) | 0.68 | 0.74 | 0.67 | 0.71 |
+
+Each split has 42 patients. The gain is smaller on test than on validation, partly because
+validation picked the epoch. **The model is still not fit for any medical use**, and every patient
+has a tumour, so false alarms in healthy people are unmeasured.
+
 ### Use in the web app
 
-The app serves the best model (saved without optimiser state) as `models/pancreas_unet.keras`.
-A slice is flagged when at least 2 pixels, at 192 x 192, are labelled tumour. The number was chosen
-on validation patients (sensitivity 0.49, specificity 0.84). On the 1328 labelled test slices it
-gave sensitivity 0.49 and specificity 0.82.
+The app serves the ResNet50 model as TensorFlow Lite with 8-bit weights
+(`models/pancreas_unet.tflite`, 11 MB), so that it fits a 512 MB server. Measured on Windows, one
+prediction peaked at about 450 MB, against about 620 MB for the full Keras model. The compressed
+model scored the same: tumour mean Dice 0.40 on validation and 0.31 on test.
+
+A slice is flagged when at least 13 pixels, at 256 x 256, are labelled tumour. The number gave the
+best balance of sensitivity and specificity on validation patients (0.64 and 0.75). On the 1328
+labelled test slices it gave sensitivity 0.60 and specificity 0.76. The small U-Net gave 0.49 and
+0.82, so the new model finds more tumour slices and also raises more false alarms.
