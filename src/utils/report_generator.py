@@ -2,7 +2,7 @@
 Clinical PDF Diagnostic Report Generator
 =========================================
 Generates standardized, physician-ready PDF reports containing patient metadata,
-diagnostic classification probability, Youden J cutoff, and Grad-CAM++ heatmap overlays.
+and what the segmentation model outlined.
 """
 
 import os
@@ -23,14 +23,10 @@ except ImportError:
 
 def generate_diagnostic_pdf(
     patient_id: str,
-    class_name: str,
-    probability: float,
-    confidence: float,
+    pancreas_found: bool,
+    tumour_found: bool,
     model_name: str,
     output_path: Optional[Path] = None,
-    original_img_path: Optional[str] = None,
-    overlay_img_path: Optional[str] = None,
-    optimal_threshold: float = 0.50,
 ) -> bytes:
     """
     Generate a 1-click clinical diagnostic PDF report.
@@ -69,16 +65,16 @@ def generate_diagnostic_pdf(
 
         # Header
         elements.append(Paragraph("RESEARCH PROTOTYPE REPORT", title_style))
-        elements.append(Paragraph(f"NOT A DIAGNOSIS. The model is not trained or validated to detect cancer · Generated on {time.strftime('%Y-%m-%d %H:%M:%S UTC')}", subtitle_style))
+        elements.append(Paragraph(f"NOT A DIAGNOSIS. The model is not validated to detect cancer · Generated on {time.strftime('%Y-%m-%d %H:%M:%S UTC')}", subtitle_style))
         elements.append(Spacer(1, 10))
 
         # Patient & Study Information Table
         patient_data = [
             [Paragraph("<b>Patient Identifier:</b>", body_style), Paragraph(patient_id, body_style),
              Paragraph("<b>Imaging Modality:</b>", body_style), Paragraph("Abdominal CT", body_style)],
-            [Paragraph("<b>Target Organ:</b>", body_style), Paragraph("Pancreas (Parenchyma)", body_style),
-             Paragraph("<b>Vision Backbone:</b>", body_style), Paragraph(model_name.upper(), body_style)],
-            [Paragraph("<b>Diagnostic Threshold:</b>", body_style), Paragraph(f"{optimal_threshold:.2f}", body_style),
+            [Paragraph("<b>Target Organ:</b>", body_style), Paragraph("Pancreas", body_style),
+             Paragraph("<b>Model:</b>", body_style), Paragraph(model_name, body_style)],
+            [Paragraph("<b>Output:</b>", body_style), Paragraph("Outlines on one slice", body_style),
              Paragraph("<b>Review Status:</b>", body_style), Paragraph("Unvalidated model output", body_style)],
         ]
         t_patient = Table(patient_data, colWidths=[120, 150, 120, 150])
@@ -91,43 +87,27 @@ def generate_diagnostic_pdf(
         elements.append(t_patient)
         elements.append(Spacer(1, 16))
 
-        # Classification Summary
-        is_cancer = class_name.lower() == "cancerous"
-        result_color = "#dc2626" if is_cancer else "#16a34a"
-        result_text = "CANCEROUS" if is_cancer else "NORMAL"
-
+        # Result summary
+        result_color = "#dc2626" if tumour_found else "#374151"
+        result_text = "TUMOUR-LIKE AREA OUTLINED" if tumour_found else "NO TUMOUR-LIKE AREA OUTLINED"
         result_data = [
-            [Paragraph(f"<font color='{result_color}' size='13'><b>MODEL LABEL: {result_text}</b></font>", body_style)],
-            [Paragraph(f"Model score: <b>{probability*100:.2f}%</b> &nbsp;|&nbsp; Model confidence: <b>{confidence*100:.2f}%</b>", body_style)],
+            [Paragraph(f"<font color='{result_color}' size='13'><b>{result_text}</b></font>", body_style)],
+            [Paragraph(f"Pancreas outlined: <b>{'yes' if pancreas_found else 'no'}</b>", body_style)],
+            [Paragraph("On test patients the model flagged only 49% of tumour slices, and 18% of slices "
+                       "without tumour were flagged by mistake.", body_style)],
         ]
         t_result = Table(result_data, colWidths=[540])
         t_result.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fef2f2" if is_cancer else "#f0fdf4")),
             ("BOX", (0, 0), (-1, -1), 1.5, colors.HexColor(result_color)),
             ("PADDING", (0, 0), (-1, -1), 8),
         ]))
         elements.append(t_result)
         elements.append(Spacer(1, 16))
 
-        # Image Visualizations
-        if original_img_path and Path(original_img_path).exists() and overlay_img_path and Path(overlay_img_path).exists():
-            img_table_data = [
-                [Paragraph("<b>Original CT Slice (W:350 L:45)</b>", body_style), Paragraph("<b>Grad-CAM++ Tumor Localization</b>", body_style)],
-                [RLImage(original_img_path, width=220, height=220), RLImage(overlay_img_path, width=220, height=220)],
-            ]
-            t_img = Table(img_table_data, colWidths=[260, 260])
-            t_img.setStyle(TableStyle([
-                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("PADDING", (0, 0), (-1, -1), 4),
-            ]))
-            elements.append(t_img)
-            elements.append(Spacer(1, 14))
-
         # Medical Disclaimer
         disclaimer = (
-            "<b>Disclaimer:</b> This report comes from an educational prototype. The model was not trained on "
-            "labelled pancreas scans. Do not use it for any medical decision."
+            "<b>Disclaimer:</b> This report comes from an educational prototype. The model was trained on "
+            "a small public dataset and misses many tumours. Do not use it for any medical decision."
         )
         elements.append(Paragraph(disclaimer, ParagraphStyle("Disc", parent=body_style, fontSize=8, textColor=colors.HexColor("#6b7280"))))
 
