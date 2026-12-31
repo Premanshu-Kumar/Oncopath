@@ -28,7 +28,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def model_path() -> Path:
-    return config.MODELS_DIR / f"{MODEL_NAME}.keras"
+    return config.MODELS_DIR / f"{MODEL_NAME}.tflite"
 
 
 def get_model():
@@ -117,7 +117,7 @@ async def api_models():
         display_name="Pancreas U-Net",
         input_shape=[SIZE, SIZE, 1],
         is_loaded=model_path().exists(),
-        description="Small U-Net that outlines the pancreas and tumour-like areas",
+        description="ResNet50 U-Net that outlines the pancreas and tumour-like areas",
     )
     return ModelListResponse(default_model=MODEL_NAME, total_models=1, models=[model])
 

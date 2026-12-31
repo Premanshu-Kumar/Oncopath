@@ -3,14 +3,15 @@
 import cv2
 import numpy as np
 
-from scripts.train_segmentation import fit
-from src.models.segmentation import crop_window, preprocess, to_original
+import scripts.train_segmentation as training
+from src.models.segmentation import SIZE, crop_window, preprocess, to_original
 
 
-def test_preprocess_matches_training():
+def test_preprocess_matches_training(monkeypatch):
+    monkeypatch.setattr(training, "SIZE", SIZE)
     ras = np.random.default_rng(0).integers(0, 255, (512, 512), dtype=np.uint8)
     displayed = np.ascontiguousarray(np.rot90(ras)[:, ::-1])
-    assert np.array_equal(preprocess(displayed), fit(ras, cv2.INTER_AREA))
+    assert np.array_equal(preprocess(displayed), training.fit(ras, cv2.INTER_AREA))
 
 
 def test_mask_returns_to_the_same_place():

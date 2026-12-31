@@ -93,7 +93,7 @@ def generate_diagnostic_pdf(
         result_data = [
             [Paragraph(f"<font color='{result_color}' size='13'><b>{result_text}</b></font>", body_style)],
             [Paragraph(f"Pancreas outlined: <b>{'yes' if pancreas_found else 'no'}</b>", body_style)],
-            [Paragraph("On test patients the model flagged only 49% of tumour slices, and 18% of slices "
+            [Paragraph("On test patients the model flagged only 60% of tumour slices, and 24% of slices "
                        "without tumour were flagged by mistake.", body_style)],
         ]
         t_result = Table(result_data, colWidths=[540])

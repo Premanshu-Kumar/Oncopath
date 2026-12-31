@@ -12,13 +12,13 @@
 
 ---
 
-> ⚠️ **Not a medical device.** The model misses about half of tumour slices. Do not use it for diagnosis, triage or treatment.
+> ⚠️ **Not a medical device.** The model misses about 4 in 10 tumour slices. Do not use it for diagnosis, triage or treatment.
 
 ---
 
 ## 📌 Current Status
 
-- **App model:** a small 2D U-Net (`models/pancreas_unet.keras`) trained on the Medical Segmentation Decathlon pancreas set, with patients kept separate between training, validation and test.
+- **App model:** a 2D U-Net with a ResNet50 encoder (`models/pancreas_unet.tflite`) trained on the Medical Segmentation Decathlon pancreas set, with patients kept separate between training, validation and test.
 - **Input:** one full axial abdominal CT slice in a soft-tissue window, displayed the usual way. Other images give meaningless output.
 - **Limit:** every patient in the dataset has a tumour, so the false-alarm rate in healthy people is unknown.
 
@@ -29,7 +29,7 @@
 ```mermaid
 flowchart LR
     IMG["PNG / JPEG upload"] --> SEC["Signature and size check"]
-    SEC --> PRE["Central crop, resize to 192 px"]
+    SEC --> PRE["Central crop, resize to 256 px"]
     PRE --> MODEL["U-Net"]
     MODEL --> OUT["Pancreas and tumour outlines"]
     OUT --> UI["Next.js interface"]
@@ -44,10 +44,10 @@ On the 42 test patients (details in [`docs/training_msd.md`](docs/training_msd.m
 
 | Measure | Result |
 | :--- | :---: |
-| Pancreas and tumour together, mean Dice | 0.69 |
-| Tumour, mean Dice | 0.24 |
-| Tumour slices flagged by the app | 49% |
-| Slices without tumour flagged by mistake | 18% |
+| Pancreas and tumour together, mean Dice | 0.74 |
+| Tumour, mean Dice | 0.31 |
+| Tumour slices flagged by the app | 60% |
+| Slices without tumour flagged by mistake | 24% |
 
 The older classifiers in `src/models` are not used by the app. Their recorded figures in
 [`results/README.md`](results/README.md) come from unrelated and synthetic images.
@@ -56,7 +56,8 @@ The older classifiers in `src/models` are not used by the app. Their recorded fi
 
 ## ✨ What Is Implemented
 
-- U-Net training and evaluation for pancreas and tumour outlining (`scripts/train_segmentation.py`).
+- U-Net training and evaluation for pancreas and tumour outlining. The app serves the ResNet50 U-Net from
+  `scripts/train_segmentation_v2.py`; `scripts/train_segmentation.py` is the earlier small model.
 - Transfer-learning classifiers and Grad-CAM code from the earlier approach (not used by the app).
 - Upload checks on file signature and size.
 - Single-image and batch prediction endpoints.

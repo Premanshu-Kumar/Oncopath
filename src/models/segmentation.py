@@ -1,22 +1,23 @@
 """
 Pancreas and tumour outlining for the web app.
 
-The model is the U-Net from scripts/train_segmentation.py. It expects one full
+The model is the U-Net from scripts/train_segmentation_v2.py. It expects one full
 axial abdominal CT slice in a soft-tissue window, displayed the usual way
 (anterior on top, patient's right on the left of the image).
 """
 
+import threading
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 MODEL_NAME = "pancreas_unet"
-SIZE = 192
+SIZE = 256
 CROP_FRACTION = 0.75  # training used the central 384 of 512 pixels
 PANCREAS, TUMOUR = 1, 2
-# Chosen on validation patients. Test slices: 49% of tumour slices flagged, 82% of others not flagged.
-MIN_TUMOUR_PIXELS = 2
+# Chosen on validation patients. Test slices: 60% of tumour slices flagged, 76% of others not flagged.
+MIN_TUMOUR_PIXELS = 13
 
 
 def crop_window(height: int, width: int):
@@ -43,11 +44,32 @@ def to_original(mask: np.ndarray, height: int, width: int) -> np.ndarray:
     return canvas[side:side + height, side:side + width]
 
 
-class PancreasSegmenter:
+class LiteModel:
+    """A TensorFlow Lite model with the predict_on_batch method of a Keras model."""
+
     def __init__(self, path: Path):
         import tensorflow as tf
 
-        self.model = tf.keras.models.load_model(path, compile=False)
+        self.interpreter = tf.lite.Interpreter(model_path=str(path), num_threads=1)
+        self.interpreter.allocate_tensors()
+        self.input = self.interpreter.get_input_details()[0]
+        self.output = self.interpreter.get_output_details()[0]["index"]
+        self.input_shape = tuple(self.input["shape"])
+        self.lock = threading.Lock()  # an interpreter is not safe to share between requests
+
+    def predict_on_batch(self, images: np.ndarray) -> np.ndarray:
+        results = []
+        with self.lock:
+            for image in images:
+                self.interpreter.set_tensor(self.input["index"], image[None])
+                self.interpreter.invoke()
+                results.append(self.interpreter.get_tensor(self.output))
+        return np.concatenate(results)
+
+
+class PancreasSegmenter:
+    def __init__(self, path: Path):
+        self.model = LiteModel(path)
 
     def predict(self, rgb: np.ndarray) -> dict:
         """Outline one uploaded image given as an H x W x 3 uint8 array."""
